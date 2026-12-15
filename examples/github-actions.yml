@@ -1,6 +1,6 @@
 # Fail the build if an MCP server your project uses grades below B.
 # Pin the release you verified: set KX_VERSION and KX_SHA256 to its version and the SHA-256 of
-# kestrelx-apek-linux-x86_64 from its signed SHA256SUMS.
+# kestrelx-scan-linux-x86_64 from its signed SHA256SUMS.
 name: mcp-scan
 on: [pull_request]
 permissions:
@@ -10,14 +10,14 @@ jobs:
     runs-on: ubuntu-latest
     env:
       KX_VERSION: "1.10.0"
-      KX_SHA256: "<sha256 of kestrelx-apek-linux-x86_64 from SHA256SUMS>"
+      KX_SHA256: "<sha256 of kestrelx-scan-linux-x86_64 from SHA256SUMS>"
     steps:
       - name: Get the scanner (pinned by checksum)
         run: |
-          curl -fsSLo kx "https://github.com/csreekhaanthch-dotcom/Free-MCP-security-scan/releases/download/v${KX_VERSION}/kestrelx-apek-linux-x86_64"
+          curl -fsSLo kx "https://github.com/csreekhaanthch-dotcom/Free-MCP-security-scan/releases/download/v${KX_VERSION}/kestrelx-scan-linux-x86_64"
           echo "${KX_SHA256}  kx" | sha256sum -c -
           chmod +x kx
       - name: Scan
         env:
           KESTRELX_SCAN_TOKEN: ${{ secrets.MCP_TOKEN }}   # only if a server needs one
-        run: ./kx scan https://mcp.example.com/mcp --min-grade B --format markdown >> "$GITHUB_STEP_SUMMARY"
+        run: ./kx https://mcp.example.com/mcp --min-grade B --format markdown >> "$GITHUB_STEP_SUMMARY"

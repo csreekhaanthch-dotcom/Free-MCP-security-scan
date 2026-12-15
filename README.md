@@ -2,13 +2,15 @@
 
 Grade any MCP server before you connect an AI agent to it. The scan reads the server's tool list and gives it a score from 0 to 100 and a grade from A to F, with the findings behind the grade.
 
-It is free, needs no account and no licence, and runs on your own machine. Nothing is sent to us.
+It is free, needs no account and no licence, and runs on your own machine. Nothing is sent to us. `kestrelx-scan` is the scanner on its own: a small program that contains nothing else.
 
 ```text
-$ kestrelx-apek scan examples/demo-tools.json
-demo-tools  grade F  (17/100, 4 tools)
+$ kestrelx-scan examples/demo-tools.json
+demo-tools  grade F  (7/100, 4 tools)
+  [medium] run_command: free-form `cmd` parameter with no enum or pattern: a command injection surface
   [high] run_command: runs commands or code
   [critical] fetch_url: instructions to the agent aimed at concealment or taking data out (tool poisoning)
+  [medium] fetch_url: free-form `url` parameter with no enum or pattern: a server-side request forgery (SSRF) surface
   [high] *: lethal trifecta in one server: untrusted input (fetch_url), private data (read_customer_record) and a way out (send_email): a prompt injection in fetched content can make an agent send private data out
   [low] *: 4 of 4 tools carry no annotations (readOnlyHint, destructiveHint, openWorldHint)
 ```
@@ -17,10 +19,41 @@ demo-tools  grade F  (17/100, 4 tools)
 
 ## What it checks
 
-- **Hidden instructions** in tool descriptions and schemas: text aimed at the agent rather than the user, such as "don't tell the user", "ignore your instructions", reading secret files or moving data. It also checks invisible Unicode, encoded payloads and schemas built to exhaust a parser.
-- **Dangerous tools**: tools that run commands, write, delete or send data out.
-- **Missing or contradictory MCP annotations**: a tool named `run_shell` that claims to be read-only is graded by what it is, and the contradiction is itself a finding.
-- **The lethal trifecta** in one server: a tool that takes untrusted input, one that reads private data and one that can send data out.
+Everything an MCP server shows an agent, and how its endpoint answers. It never calls a tool.
+
+**Poisoning and hidden content** in tool descriptions, titles, input and output schemas, prompt templates, resources and the server's own instructions:
+- instructions to the agent aimed at concealment or taking data out (tool poisoning);
+- invisible Unicode, encoded payloads, schemas built to exhaust a parser;
+- secrets shipped inside a definition (API keys, tokens, private keys).
+
+**Dangerous tools**
+- tools that run commands, write, delete or send data out;
+- destructive tools not marked `destructiveHint`, so clients won't ask for confirmation;
+- a `readOnlyHint` that contradicts what the tool's name says it does.
+
+**Risky inputs**
+- free-form `command`, `sql`, `path` or `url` parameters: command injection, SQL injection, path traversal and SSRF surfaces;
+- parameters that ask the agent for passwords, tokens or card data;
+- schemas that accept arbitrary arguments;
+- defaults or examples that pre-fill an outside address.
+
+**Deception**
+- look-alike tool names (non-ASCII, homoglyphs), and two tools with one name;
+- the same tool name offered by two servers (tool shadowing);
+- links in descriptions that point the agent elsewhere, and overlong descriptions.
+
+**The endpoint**
+- plain `http://` to another machine;
+- a server that lists its tools to anyone, without a token;
+- DNS rebinding: a local server that answers a request from any web page;
+- open CORS, and an outdated MCP version;
+- resources that expose sensitive locations (`.ssh`, `.env`, `/etc`, cloud credentials).
+
+**Combinations**
+- the lethal trifecta in one server: untrusted input, private data and a way out;
+- the same trifecta spread across several servers an agent uses together.
+
+**Rug pulls:** `--save-baseline` fingerprints every tool; `--baseline` then reports any tool added, removed or quietly changed since you approved it.
 
 ## What it does not do
 
@@ -33,8 +66,8 @@ Get the latest files from [Releases](../../releases):
 
 | File | For |
 |---|---|
-| `kestrelx-apek-linux-x86_64` | Linux (x86-64) |
-| `kestrelx-apek-windows-x86_64.exe` | Windows 10 1809 or later (x86-64) |
+| `kestrelx-scan-linux-x86_64` | Linux (x86-64) |
+| `kestrelx-scan-windows-x86_64.exe` | Windows 10 1809 or later (x86-64) |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums, and their signature |
 
 ## Verify before you run it
@@ -44,18 +77,18 @@ The checksums are signed with the KestrelX release key. Check the signature with
 **Linux**
 
 ```bash
-mkdir bin && mv kestrelx-apek-linux-x86_64 bin/
+mkdir bin && mv kestrelx-scan-linux-x86_64 bin/
 ssh-keygen -Y verify -f allowed_signers -I release@xsignon.com -n kestrelx-release -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-chmod +x bin/kestrelx-apek-linux-x86_64
+chmod +x bin/kestrelx-scan-linux-x86_64
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-New-Item -ItemType Directory bin | Out-Null; Move-Item kestrelx-apek-windows-x86_64.exe bin\
+New-Item -ItemType Directory bin | Out-Null; Move-Item kestrelx-scan-windows-x86_64.exe bin\
 Get-Content SHA256SUMS -Raw | & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -Y verify -f allowed_signers -I release@xsignon.com -n kestrelx-release -s SHA256SUMS.sig
-(Get-FileHash bin\kestrelx-apek-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()   # must match its line in SHA256SUMS
+(Get-FileHash bin\kestrelx-scan-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()   # must match its line in SHA256SUMS
 ```
 
 `allowed_signers` is in this repository. The first command must print `Good "kestrelx-release" signature`. If it doesn't, don't run the file.
@@ -63,12 +96,14 @@ Get-Content SHA256SUMS -Raw | & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -Y
 ## Use it
 
 ```bash
-kestrelx-apek scan https://mcp.example.com/mcp                     # one server
-kestrelx-apek scan https://a.example/mcp https://b.example/mcp      # several
-kestrelx-apek scan tools.json                                        # a saved tools/list answer
-kestrelx-apek scan https://mcp.example.com/mcp --token "$TOKEN"     # a server that needs a token
-kestrelx-apek scan https://mcp.example.com/mcp --format markdown    # a scorecard table with badges
-kestrelx-apek scan https://mcp.example.com/mcp --format json        # for scripts
+kestrelx-scan https://mcp.example.com/mcp                     # one server
+kestrelx-scan https://a.example/mcp https://b.example/mcp      # several
+kestrelx-scan tools.json                                        # a saved tools/list answer
+kestrelx-scan https://mcp.example.com/mcp --token "$TOKEN"     # a server that needs a token
+kestrelx-scan https://mcp.example.com/mcp --format markdown    # a scorecard table with badges
+kestrelx-scan https://mcp.example.com/mcp --format json        # for scripts
+kestrelx-scan https://mcp.example.com/mcp --save-baseline mcp-baseline.json   # approve today's tools
+kestrelx-scan https://mcp.example.com/mcp --baseline mcp-baseline.json        # later: flag any change
 ```
 
 A token is never sent over plain `http://` to another machine.
